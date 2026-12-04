@@ -57,9 +57,19 @@ const extractSocketToken = (socket: Socket): string | undefined => {
 };
 
 export const initializeSocket = (httpServer: HttpServer): Server => {
+  const allowedOrigins = Array.from(
+    new Set([
+      "http://localhost:3000",
+      "http://127.0.0.1:3000",
+      ...env.CLIENT_URL.split(",")
+        .map((origin) => origin.trim().replace(/\/+$/, ""))
+        .filter(Boolean),
+    ])
+  );
+
   const io = new Server(httpServer, {
     cors: {
-      origin: env.CLIENT_URL,
+      origin: allowedOrigins,
       credentials: true,
       methods: ["GET", "POST"],
     },
