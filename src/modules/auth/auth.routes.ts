@@ -1,11 +1,24 @@
 import { Router } from "express";
-import { authRateLimiter } from "../../middlewares";
+import { authenticate, authRateLimiter, validate } from "../../middlewares";
+import * as authController from "./auth.controller";
+import { loginSchema, registerSchema } from "./auth.schema";
 
 const authRouter = Router();
 
-authRouter.use(authRateLimiter);
+authRouter.post(
+  "/register",
+  authRateLimiter,
+  validate({ body: registerSchema }),
+  authController.register
+);
 
-// TODO: Mount auth endpoints (POST /register, POST /login, GET /me)
+authRouter.post(
+  "/login",
+  authRateLimiter,
+  validate({ body: loginSchema }),
+  authController.login
+);
+
+authRouter.get("/me", authenticate, authController.getMe);
 
 export { authRouter };
-

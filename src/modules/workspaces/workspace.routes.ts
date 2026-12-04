@@ -1,11 +1,45 @@
+import { WorkspaceRole } from "@prisma/client";
 import { Router } from "express";
-import { authenticate } from "../../middlewares";
+import {
+  authenticate,
+  requireWorkspaceMember,
+  requireWorkspaceRole,
+  validate,
+} from "../../middlewares";
+import * as workspaceController from "./workspace.controller";
+import {
+  addWorkspaceMemberSchema,
+  createWorkspaceSchema,
+  workspaceIdParamsSchema,
+} from "./workspace.schema";
 
 const workspaceRouter = Router();
 
 workspaceRouter.use(authenticate);
 
-// TODO: Mount workspace CRUD, member invitation, and role management endpoints
+workspaceRouter.post(
+  "/",
+  validate({ body: createWorkspaceSchema }),
+  workspaceController.createWorkspace
+);
+
+workspaceRouter.get("/", workspaceController.listWorkspaces);
+
+workspaceRouter.get(
+  "/:workspaceId",
+  validate({ params: workspaceIdParamsSchema }),
+  requireWorkspaceMember,
+  workspaceController.getWorkspaceById
+);
+
+workspaceRouter.post(
+  "/:workspaceId/members",
+  validate({
+    params: workspaceIdParamsSchema,
+    body: addWorkspaceMemberSchema,
+  }),
+  requireWorkspaceRole(WorkspaceRole.ADMIN, WorkspaceRole.MANAGER),
+  workspaceController.addMember
+);
 
 export { workspaceRouter };
-

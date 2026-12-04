@@ -22,6 +22,24 @@ interface WorkspaceAck {
 
 let ioInstance: Server | null = null;
 
+const extractWorkspaceIdPayload = (payload: unknown): string | undefined => {
+  if (typeof payload === "string" && payload.trim().length > 0) {
+    return payload.trim();
+  }
+
+  if (
+    typeof payload === "object" &&
+    payload !== null &&
+    "workspaceId" in payload &&
+    typeof (payload as { workspaceId?: unknown }).workspaceId === "string"
+  ) {
+    const id = (payload as { workspaceId: string }).workspaceId.trim();
+    return id.length > 0 ? id : undefined;
+  }
+
+  return undefined;
+};
+
 const extractSocketToken = (socket: Socket): string | undefined => {
   const authToken = socket.handshake.auth?.token;
   if (typeof authToken === "string" && authToken.trim().length > 0) {
@@ -84,11 +102,12 @@ export const initializeSocket = (httpServer: HttpServer): Server => {
     socket.on(
       SOCKET_EVENTS.WORKSPACE_JOIN,
       async (
-        workspaceId: unknown,
+        payload: unknown,
         ack?: (response: WorkspaceAck) => void
       ) => {
         try {
-          if (typeof workspaceId !== "string" || workspaceId.trim().length === 0) {
+          const workspaceId = extractWorkspaceIdPayload(payload);
+          if (!workspaceId) {
             const error = "Invalid workspaceId";
             ack?.({ success: false, error });
             socket.emit(SOCKET_EVENTS.SOCKET_ERROR, { message: error });
@@ -129,10 +148,11 @@ export const initializeSocket = (httpServer: HttpServer): Server => {
     socket.on(
       SOCKET_EVENTS.WORKSPACE_LEAVE,
       async (
-        workspaceId: unknown,
+        payload: unknown,
         ack?: (response: WorkspaceAck) => void
       ) => {
-        if (typeof workspaceId !== "string" || workspaceId.trim().length === 0) {
+        const workspaceId = extractWorkspaceIdPayload(payload);
+        if (!workspaceId) {
           ack?.({ success: false, error: "Invalid workspaceId" });
           return;
         }

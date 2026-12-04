@@ -1,0 +1,265 @@
+import { WorkspaceRole } from "@prisma/client";
+import { prisma } from "../../config/prisma";
+import { emitToWorkspace, SOCKET_EVENTS } from "../../sockets";
+import { AppError } from "../../utils";
+import { SAFE_USER_SELECT } from "../auth/auth.service";
+import {
+  AddWorkspaceMemberInput,
+  CreateWorkspaceInput,
+} from "./workspace.schema";
+
+const DEFAULT_BOARD_TITLE = "Main Board";
+const DEFAULT_COLUMN_TITLES = [
+  "To Do",
+  "In Progress",
+  "In Review",
+  "Done",
+] as const;
+
+export const createWorkspace = async (
+  userId: string,
+  input: CreateWorkspaceInput
+) => {
+  return prisma.$transaction(async (tx) => {
+    const workspace = await tx.workspace.create({
+      data: {
+        name: input.name,
+        description: input.description ?? null,
+        ownerId: userId,
+        members: {
+          create: {
+            userId,
+            role: WorkspaceRole.ADMIN,
+          },
+        },
+        boards: {
+          create: {
+            title: DEFAULT_BOARD_TITLE,
+            columns: {
+              create: DEFAULT_COLUMN_TITLES.map((title, order) => ({
+                title,
+                order,
+              })),
+            },
+          },
+        },
+        activityLogs: {
+          create: {
+            userId,
+            action: "CREATED_WORKSPACE",
+            entityTitle: input.name,
+          },
+        },
+      },
+      include: {
+        owner: {
+          select: SAFE_USER_SELECT,
+        },
+        boards: {
+          include: {
+            columns: {
+              orderBy: { order: "asc" },
+            },
+          },
+          orderBy: { createdAt: "asc" },
+        },
+        _count: {
+          select: {
+            members: true,
+            boards: true,
+          },
+        },
+      },
+    });
+
+    return {
+      ...workspace,
+      role: WorkspaceRole.ADMIN,
+      memberCount: workspace._count.members,
+    };
+  });
+};
+
+export const listUserWorkspaces = async (userId: string) => {
+  const memberships = await prisma.workspaceMember.findMany({
+    where: { userId },
+    orderBy: { workspace: { createdAt: "desc" } },
+    select: {
+      role: true,
+      joinedAt: true,
+      workspace: {
+        select: {
+          id: true,
+          name: true,
+          description: true,
+          ownerId: true,
+          createdAt: true,
+          owner: {
+            select: SAFE_USER_SELECT,
+          },
+          _count: {
+            select: {
+              members: true,
+              boards: true,
+            },
+          },
+        },
+      },
+    },
+  });
+
+  return memberships.map((membership) => ({
+    ...membership.workspace,
+    role: membership.role,
+    joinedAt: membership.joinedAt,
+    memberCount: membership.workspace._count.members,
+    boardCount: membership.workspace._count.boards,
+  }));
+};
+
+export const getWorkspaceDetails = async (
+  workspaceId: string,
+  userRole: WorkspaceRole
+) => {
+  const workspace = await prisma.workspace.findUnique({
+    where: { id: workspaceId },
+    include: {
+      owner: {
+        select: SAFE_USER_SELECT,
+      },
+      members: {
+        orderBy: { joinedAt: "asc" },
+        select: {
+          id: true,
+          role: true,
+          joinedAt: true,
+          user: {
+            select: SAFE_USER_SELECT,
+          },
+        },
+      },
+      boards: {
+        orderBy: { createdAt: "asc" },
+        include: {
+          _count: {
+            select: { columns: true },
+          },
+        },
+      },
+      activityLogs: {
+        orderBy: { createdAt: "desc" },
+        take: 50,
+        include: {
+          user: {
+            select: {
+              id: true,
+              name: true,
+              email: true,
+              avatarUrl: true,
+            },
+          },
+        },
+      },
+      _count: {
+        select: {
+          members: true,
+          boards: true,
+        },
+      },
+    },
+  });
+
+  if (!workspace) {
+    throw AppError.notFound("Workspace not found");
+  }
+
+  return {
+    ...workspace,
+    role: userRole,
+    memberCount: workspace._count.members,
+  };
+};
+
+export const addWorkspaceMember = async (
+  workspaceId: string,
+  actorUserId: string,
+  actorRole: WorkspaceRole,
+  input: AddWorkspaceMemberInput
+) => {
+  if (
+    actorRole === WorkspaceRole.MANAGER &&
+    input.role !== WorkspaceRole.MEMBER
+  ) {
+    throw AppError.forbidden(
+      "Managers can only add new members with the MEMBER role"
+    );
+  }
+
+  const targetUser = await prisma.user.findUnique({
+    where: { email: input.email },
+    select: SAFE_USER_SELECT,
+  });
+
+  if (!targetUser) {
+    throw AppError.notFound("No registered user found with this email address");
+  }
+
+  const existingMembership = await prisma.workspaceMember.findUnique({
+    where: {
+      userId_workspaceId: {
+        userId: targetUser.id,
+        workspaceId,
+      },
+    },
+    select: { id: true },
+  });
+
+  if (existingMembership) {
+    throw AppError.conflict("User is already a member of this workspace");
+  }
+
+  const { member, activity } = await prisma.$transaction(async (tx) => {
+    const createdMember = await tx.workspaceMember.create({
+      data: {
+        userId: targetUser.id,
+        workspaceId,
+        role: input.role,
+      },
+      select: {
+        id: true,
+        role: true,
+        joinedAt: true,
+        workspaceId: true,
+        user: {
+          select: SAFE_USER_SELECT,
+        },
+      },
+    });
+
+    const createdActivity = await tx.activityLog.create({
+      data: {
+        workspaceId,
+        userId: actorUserId,
+        action: "ADDED_MEMBER",
+        entityTitle: `${targetUser.name} (${input.role})`,
+      },
+      include: {
+        user: {
+          select: {
+            id: true,
+            name: true,
+            email: true,
+            avatarUrl: true,
+          },
+        },
+      },
+    });
+
+    return { member: createdMember, activity: createdActivity };
+  });
+
+  emitToWorkspace(workspaceId, SOCKET_EVENTS.ACTIVITY_CREATED, activity);
+
+  return member;
+};
+
