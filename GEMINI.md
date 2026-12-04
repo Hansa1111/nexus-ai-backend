@@ -103,7 +103,7 @@ src/modules/<feature>/
   - Prevent IDOR: when operating on a `boardId`, `columnId`, or `taskId`, always verify the resource belongs to a workspace where `req.user.id` holds an authorized `WorkspaceMember` record.
 - **HTTP Hardening:**
   - Keep `helmet()`, strict `cors({ origin: env.CLIENT_URL, credentials: true })`, and JSON body size limits (`1mb`) enabled in `src/app.ts`.
-  - Apply `apiRateLimiter` globally on `/api`, `authRateLimiter` on `/api/auth`, and `aiRateLimiter` on `/api/ai-copilot`.
+  - Apply `apiRateLimiter` globally on `/api`, `authRateLimiter` on `/api/auth`, and `aiRateLimiter` on `/api/ai`.
 - **Secrets:** Never commit `.env` files, API keys, database URLs, or JWT secrets. Keep `.env.example` updated whenever a new env var is added to `src/config/env.ts`.
 
 ---

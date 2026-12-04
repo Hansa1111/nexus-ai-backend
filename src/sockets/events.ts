@@ -7,6 +7,7 @@ export const SOCKET_EVENTS = {
   WORKSPACE_JOINED: "workspace:joined",
   WORKSPACE_LEFT: "workspace:left",
   BOARD_UPDATED: "board:updated",
+  BOARD_REFRESHED: "board:refreshed",
   COLUMN_UPDATED: "column:updated",
   TASK_CREATED: "task:created",
   TASK_UPDATED: "task:updated",

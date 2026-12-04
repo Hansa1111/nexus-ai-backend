@@ -12,7 +12,7 @@ apiRouter.use("/auth", authRouter);
 apiRouter.use("/workspaces", workspaceRouter);
 apiRouter.use("/boards", boardRouter);
 apiRouter.use("/tasks", taskRouter);
-apiRouter.use("/ai-copilot", aiCopilotRouter);
+apiRouter.use("/ai", aiCopilotRouter);
 apiRouter.use("/analytics", analyticsRouter);
 
 export { apiRouter };

@@ -23,8 +23,8 @@ const envSchema = z.object({
   CLIENT_URL: z
     .string()
     .url("CLIENT_URL must be a valid URL (e.g., http://localhost:5173)"),
-  GEMINI_API_KEY: z.string().min(1, "GEMINI_API_KEY is required"),
-  GEMINI_MODEL: z.string().min(1).default("gemini-2.5-flash"),
+  GEMINI_API_KEY: z.string().trim().optional().default(""),
+  GEMINI_MODEL: z.string().trim().min(1).default("gemini-2.5-flash"),
 });
 
 const parsedEnv = envSchema.safeParse(process.env);
@@ -38,6 +38,12 @@ if (!parsedEnv.success) {
     `[Config] Invalid environment configuration:\n${formattedErrors}`
   );
   process.exit(1);
+}
+
+if (!parsedEnv.data.GEMINI_API_KEY && parsedEnv.data.NODE_ENV !== "test") {
+  console.warn(
+    "[Config] GEMINI_API_KEY is not set. AI Co-Pilot endpoints (/api/ai/*) will return 503 until configured."
+  );
 }
 
 export const env = Object.freeze(parsedEnv.data);
