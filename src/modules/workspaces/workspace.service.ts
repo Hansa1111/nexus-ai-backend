@@ -95,7 +95,20 @@ export const listUserWorkspaces = async (userId: string) => {
           ownerId: true,
           createdAt: true,
           owner: {
-            select: SAFE_USER_SELECT,
+            select: {
+              id: true,
+              name: true,
+              email: true,
+              avatarUrl: true,
+            },
+          },
+          boards: {
+            orderBy: { createdAt: "asc" },
+            take: 1,
+            select: {
+              id: true,
+              title: true,
+            },
           },
           _count: {
             select: {
@@ -109,11 +122,17 @@ export const listUserWorkspaces = async (userId: string) => {
   });
 
   return memberships.map((membership) => ({
-    ...membership.workspace,
+    id: membership.workspace.id,
+    name: membership.workspace.name,
+    description: membership.workspace.description,
+    ownerId: membership.workspace.ownerId,
+    createdAt: membership.workspace.createdAt,
+    owner: membership.workspace.owner,
     role: membership.role,
     joinedAt: membership.joinedAt,
     memberCount: membership.workspace._count.members,
     boardCount: membership.workspace._count.boards,
+    primaryBoardId: membership.workspace.boards[0]?.id ?? null,
   }));
 };
 
@@ -123,9 +142,19 @@ export const getWorkspaceDetails = async (
 ) => {
   const workspace = await prisma.workspace.findUnique({
     where: { id: workspaceId },
-    include: {
+    select: {
+      id: true,
+      name: true,
+      description: true,
+      ownerId: true,
+      createdAt: true,
       owner: {
-        select: SAFE_USER_SELECT,
+        select: {
+          id: true,
+          name: true,
+          email: true,
+          avatarUrl: true,
+        },
       },
       members: {
         orderBy: { joinedAt: "asc" },
@@ -134,13 +163,22 @@ export const getWorkspaceDetails = async (
           role: true,
           joinedAt: true,
           user: {
-            select: SAFE_USER_SELECT,
+            select: {
+              id: true,
+              name: true,
+              email: true,
+              avatarUrl: true,
+            },
           },
         },
       },
       boards: {
         orderBy: { createdAt: "asc" },
-        include: {
+        select: {
+          id: true,
+          title: true,
+          workspaceId: true,
+          createdAt: true,
           _count: {
             select: { columns: true },
           },
@@ -148,8 +186,14 @@ export const getWorkspaceDetails = async (
       },
       activityLogs: {
         orderBy: { createdAt: "desc" },
-        take: 50,
-        include: {
+        take: 30,
+        select: {
+          id: true,
+          workspaceId: true,
+          userId: true,
+          action: true,
+          entityTitle: true,
+          createdAt: true,
           user: {
             select: {
               id: true,

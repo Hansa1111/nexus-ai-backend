@@ -32,13 +32,46 @@ export const TASK_INCLUDE = {
 export const getBoardById = async (boardId: string, userId: string) => {
   const board = await prisma.board.findUnique({
     where: { id: boardId },
-    include: {
+    select: {
+      id: true,
+      title: true,
+      workspaceId: true,
+      createdAt: true,
+      workspace: {
+        select: {
+          members: {
+            where: { userId },
+            select: { role: true },
+            take: 1,
+          },
+        },
+      },
       columns: {
         orderBy: { order: "asc" },
-        include: {
+        select: {
+          id: true,
+          title: true,
+          order: true,
+          boardId: true,
           tasks: {
             orderBy: [{ order: "asc" }, { createdAt: "asc" }],
-            include: TASK_INCLUDE,
+            select: {
+              id: true,
+              title: true,
+              description: true,
+              priority: true,
+              estimatedHours: true,
+              dueDate: true,
+              order: true,
+              columnId: true,
+              assigneeId: true,
+              isAiGenerated: true,
+              blockedByTaskId: true,
+              createdAt: true,
+              updatedAt: true,
+              assignee: TASK_INCLUDE.assignee,
+              blockedByTask: TASK_INCLUDE.blockedByTask,
+            },
           },
         },
       },
@@ -49,22 +82,14 @@ export const getBoardById = async (boardId: string, userId: string) => {
     throw AppError.notFound("Board not found");
   }
 
-  const membership = await prisma.workspaceMember.findUnique({
-    where: {
-      userId_workspaceId: {
-        userId,
-        workspaceId: board.workspaceId,
-      },
-    },
-    select: { role: true },
-  });
-
+  const membership = board.workspace.members[0];
   if (!membership) {
     throw AppError.forbidden("You do not have access to this board");
   }
 
+  const { workspace: _workspace, ...boardData } = board;
   return {
-    ...board,
+    ...boardData,
     userRole: membership.role,
   };
 };

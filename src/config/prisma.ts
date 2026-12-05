@@ -11,15 +11,17 @@ const globalForPrisma = globalThis as unknown as {
 const createPrismaClient = (): { pool: Pool; client: PrismaClient } => {
   const pool = new Pool({
     connectionString: env.DATABASE_URL,
+    max: 10,
+    idleTimeoutMillis: 30_000,
+    connectionTimeoutMillis: 10_000,
+    keepAlive: true,
+    keepAliveInitialDelayMillis: 10_000,
   });
 
   const adapter = new PrismaPg(pool);
   const client = new PrismaClient({
     adapter,
-    log:
-      env.NODE_ENV === "development"
-        ? ["query", "warn", "error"]
-        : ["warn", "error"],
+    log: ["warn", "error"],
   });
 
   return { pool, client };

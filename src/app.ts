@@ -49,9 +49,20 @@ export const createApp = (): Application => {
     })
   );
 
-  // HTTP request logging
-  if (env.NODE_ENV !== "test") {
-    app.use(morgan(env.NODE_ENV === "production" ? "combined" : "dev"));
+  // HTTP request logging & dev duration telemetry
+  if (env.NODE_ENV === "development") {
+    app.use((req, res, next) => {
+      const start = process.hrtime.bigint();
+      res.on("finish", () => {
+        const durationMs = Number(process.hrtime.bigint() - start) / 1_000_000;
+        console.log(
+          `[API] ${req.method} ${req.originalUrl} ${res.statusCode} - ${Math.round(durationMs)}ms`
+        );
+      });
+      next();
+    });
+  } else if (env.NODE_ENV !== "test") {
+    app.use(morgan("combined"));
   }
 
   // Body parsers with payload size limits
