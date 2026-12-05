@@ -3,7 +3,12 @@ import { prisma } from "../../config/prisma";
 import { emitToWorkspace, SOCKET_EVENTS } from "../../sockets";
 import { AppError } from "../../utils";
 import { TASK_INCLUDE } from "../boards/board.service";
-import { CreateTaskInput, UpdateTaskInput } from "./task.schema";
+import {
+  CreateTaskCommentInput,
+  CreateTaskInput,
+  LogTimeInput,
+  UpdateTaskInput,
+} from "./task.schema";
 
 const MAX_DEPENDENCY_DEPTH = 50;
 
@@ -485,5 +490,223 @@ export const deleteTask = async (taskId: string, userId: string) => {
     deletedTaskId: taskId,
     columnId: existingTask.columnId,
   };
+};
+
+export const logTaskTime = async (
+  taskId: string,
+  userId: string,
+  input: LogTimeInput
+) => {
+  const existingTask = await prisma.task.findUnique({
+    where: { id: taskId },
+    select: {
+      id: true,
+      title: true,
+      columnId: true,
+      column: {
+        select: {
+          boardId: true,
+          board: {
+            select: {
+              workspaceId: true,
+            },
+          },
+        },
+      },
+    },
+  });
+
+  if (!existingTask) {
+    throw AppError.notFound("Task not found");
+  }
+
+  const workspaceId = existingTask.column.board.workspaceId;
+  await assertWorkspaceMember(userId, workspaceId);
+
+  const roundedHours = Math.round(input.hours * 100) / 100;
+
+  const { task, activity } = await prisma.$transaction(async (tx) => {
+    const updatedTask = await tx.task.update({
+      where: { id: taskId },
+      data: {
+        loggedHours: { increment: roundedHours },
+      },
+      include: TASK_INCLUDE,
+    });
+
+    const createdActivity = await tx.activityLog.create({
+      data: {
+        workspaceId,
+        userId,
+        action: "LOGGED_TIME",
+        entityTitle: `+${roundedHours}h on ${updatedTask.title}`,
+      },
+      select: {
+        id: true,
+        workspaceId: true,
+        userId: true,
+        action: true,
+        entityTitle: true,
+        createdAt: true,
+        user: {
+          select: {
+            id: true,
+            name: true,
+            email: true,
+            avatarUrl: true,
+          },
+        },
+      },
+    });
+
+    return { task: updatedTask, activity: createdActivity };
+  });
+
+  emitToWorkspace(workspaceId, SOCKET_EVENTS.TASK_UPDATED, {
+    boardId: existingTask.column.boardId,
+    workspaceId,
+    previousColumnId: existingTask.columnId,
+    task,
+  });
+  emitToWorkspace(workspaceId, SOCKET_EVENTS.ACTIVITY_CREATED, activity);
+
+  return task;
+};
+
+export const getTaskComments = async (taskId: string, userId: string) => {
+  const existingTask = await prisma.task.findUnique({
+    where: { id: taskId },
+    select: {
+      id: true,
+      column: {
+        select: {
+          board: {
+            select: {
+              workspaceId: true,
+            },
+          },
+        },
+      },
+    },
+  });
+
+  if (!existingTask) {
+    throw AppError.notFound("Task not found");
+  }
+
+  await assertWorkspaceMember(userId, existingTask.column.board.workspaceId);
+
+  return prisma.taskComment.findMany({
+    where: { taskId },
+    orderBy: { createdAt: "asc" },
+    select: {
+      id: true,
+      content: true,
+      taskId: true,
+      userId: true,
+      createdAt: true,
+      user: {
+        select: {
+          id: true,
+          name: true,
+          email: true,
+          avatarUrl: true,
+        },
+      },
+    },
+  });
+};
+
+export const createTaskComment = async (
+  taskId: string,
+  userId: string,
+  input: CreateTaskCommentInput
+) => {
+  const existingTask = await prisma.task.findUnique({
+    where: { id: taskId },
+    select: {
+      id: true,
+      title: true,
+      column: {
+        select: {
+          boardId: true,
+          board: {
+            select: {
+              workspaceId: true,
+            },
+          },
+        },
+      },
+    },
+  });
+
+  if (!existingTask) {
+    throw AppError.notFound("Task not found");
+  }
+
+  const workspaceId = existingTask.column.board.workspaceId;
+  await assertWorkspaceMember(userId, workspaceId);
+
+  const { comment, activity } = await prisma.$transaction(async (tx) => {
+    const createdComment = await tx.taskComment.create({
+      data: {
+        content: input.content,
+        taskId,
+        userId,
+      },
+      select: {
+        id: true,
+        content: true,
+        taskId: true,
+        userId: true,
+        createdAt: true,
+        user: {
+          select: {
+            id: true,
+            name: true,
+            email: true,
+            avatarUrl: true,
+          },
+        },
+      },
+    });
+
+    const createdActivity = await tx.activityLog.create({
+      data: {
+        workspaceId,
+        userId,
+        action: "COMMENTED_TASK",
+        entityTitle: existingTask.title,
+      },
+      select: {
+        id: true,
+        workspaceId: true,
+        userId: true,
+        action: true,
+        entityTitle: true,
+        createdAt: true,
+        user: {
+          select: {
+            id: true,
+            name: true,
+            email: true,
+            avatarUrl: true,
+          },
+        },
+      },
+    });
+
+    return { comment: createdComment, activity: createdActivity };
+  });
+
+  emitToWorkspace(workspaceId, SOCKET_EVENTS.TASK_COMMENTED, {
+    workspaceId,
+    boardId: existingTask.column.boardId,
+    taskId,
+    comment,
+  });
+  emitToWorkspace(workspaceId, SOCKET_EVENTS.ACTIVITY_CREATED, activity);
+
+  return comment;
 };
 

@@ -5,7 +5,9 @@ import {
   CreateWorkspaceInput,
   UpdateMemberRoleInput,
   UpdateMemberRoleParams,
+  UpdateWorkspaceInput,
   WorkspaceIdParams,
+  WorkspaceMemberParams,
 } from "./workspace.schema";
 import * as workspaceService from "./workspace.service";
 
@@ -103,6 +105,50 @@ export const updateMemberRole = asyncHandler(
     res.status(200).json({
       success: true,
       data: { member },
+    });
+  }
+);
+
+export const updateWorkspace = asyncHandler(
+  async (req: Request, res: Response) => {
+    if (!req.user) {
+      throw AppError.unauthorized();
+    }
+
+    const { workspaceId } = req.validated?.params as WorkspaceIdParams;
+    const input = req.body as UpdateWorkspaceInput;
+
+    const workspace = await workspaceService.updateWorkspace(
+      workspaceId,
+      req.user.id,
+      input
+    );
+
+    res.status(200).json({
+      success: true,
+      data: { workspace },
+    });
+  }
+);
+
+export const removeMember = asyncHandler(
+  async (req: Request, res: Response) => {
+    if (!req.user) {
+      throw AppError.unauthorized();
+    }
+
+    const { workspaceId, memberId } = req.validated
+      ?.params as WorkspaceMemberParams;
+
+    const result = await workspaceService.removeWorkspaceMember(
+      workspaceId,
+      memberId,
+      req.user.id
+    );
+
+    res.status(200).json({
+      success: true,
+      data: result,
     });
   }
 );

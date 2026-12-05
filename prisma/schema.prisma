@@ -31,6 +31,7 @@ model User {
   memberships     WorkspaceMember[]
   assignedTasks   Task[]            @relation("TaskAssignee")
   activityLogs    ActivityLog[]
+  taskComments    TaskComment[]
 }
 
 model Workspace {
@@ -93,6 +94,7 @@ model Task {
   description     String?
   priority        TaskPriority @default(MEDIUM)
   estimatedHours  Float        @default(0)
+  loggedHours     Float        @default(0)
   dueDate         DateTime?
   order           Int          @default(0)
   columnId        String
@@ -104,8 +106,9 @@ model Task {
 
   column        Column @relation(fields: [columnId], references: [id], onDelete: Cascade)
   assignee      User?  @relation("TaskAssignee", fields: [assigneeId], references: [id], onDelete: SetNull)
-  blockedByTask Task?  @relation("TaskDependency", fields: [blockedByTaskId], references: [id], onDelete: SetNull)
-  blockingTasks Task[] @relation("TaskDependency")
+  blockedByTask Task?         @relation("TaskDependency", fields: [blockedByTaskId], references: [id], onDelete: SetNull)
+  blockingTasks Task[]        @relation("TaskDependency")
+  comments      TaskComment[]
 
   @@index([columnId, order])
   @@index([assigneeId])
@@ -126,6 +129,20 @@ model ActivityLog {
   user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([workspaceId, createdAt(sort: Desc)])
+  @@index([userId])
+}
+
+model TaskComment {
+  id        String   @id @default(uuid())
+  content   String
+  taskId    String
+  userId    String
+  createdAt DateTime @default(now())
+
+  task Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([taskId, createdAt(sort: Asc)])
   @@index([userId])
 }
 

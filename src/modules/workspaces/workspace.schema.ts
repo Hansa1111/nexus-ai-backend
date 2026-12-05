@@ -27,10 +27,31 @@ export const addWorkspaceMemberSchema = z.object({
   role: z.nativeEnum(WorkspaceRole).default(WorkspaceRole.MEMBER),
 });
 
-export const updateMemberRoleParamsSchema = z.object({
+export const updateWorkspaceSchema = z
+  .object({
+    name: z
+      .string()
+      .trim()
+      .min(2, "Workspace name must be at least 2 characters")
+      .max(100, "Workspace name must be at most 100 characters")
+      .optional(),
+    description: z
+      .string()
+      .trim()
+      .max(500, "Description must be at most 500 characters")
+      .nullable()
+      .optional(),
+  })
+  .refine((data) => Object.keys(data).length > 0, {
+    message: "At least one field (name or description) must be provided",
+  });
+
+export const workspaceMemberParamsSchema = z.object({
   workspaceId: z.string().uuid("Invalid workspace ID format"),
   memberId: z.string().uuid("Invalid member ID format"),
 });
+
+export const updateMemberRoleParamsSchema = workspaceMemberParamsSchema;
 
 export const updateMemberRoleSchema = z.object({
   role: z.nativeEnum(WorkspaceRole),
@@ -38,7 +59,9 @@ export const updateMemberRoleSchema = z.object({
 
 export type WorkspaceIdParams = z.infer<typeof workspaceIdParamsSchema>;
 export type CreateWorkspaceInput = z.infer<typeof createWorkspaceSchema>;
+export type UpdateWorkspaceInput = z.infer<typeof updateWorkspaceSchema>;
 export type AddWorkspaceMemberInput = z.infer<typeof addWorkspaceMemberSchema>;
+export type WorkspaceMemberParams = z.infer<typeof workspaceMemberParamsSchema>;
 export type UpdateMemberRoleParams = z.infer<
   typeof updateMemberRoleParamsSchema
 >;

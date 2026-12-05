@@ -7,6 +7,7 @@ import {
   AddWorkspaceMemberInput,
   CreateWorkspaceInput,
   UpdateMemberRoleInput,
+  UpdateWorkspaceInput,
 } from "./workspace.schema";
 
 const DEFAULT_BOARD_TITLE = "Main Board";
@@ -424,5 +425,201 @@ export const updateWorkspaceMemberRole = async (
   emitToWorkspace(workspaceId, SOCKET_EVENTS.ACTIVITY_CREATED, activity);
 
   return member;
+};
+
+export const updateWorkspace = async (
+  workspaceId: string,
+  actorUserId: string,
+  input: UpdateWorkspaceInput
+) => {
+  const existing = await prisma.workspace.findUnique({
+    where: { id: workspaceId },
+    select: { id: true, name: true },
+  });
+
+  if (!existing) {
+    throw AppError.notFound("Workspace not found");
+  }
+
+  const { workspace, activity } = await prisma.$transaction(async (tx) => {
+    const updatedWorkspace = await tx.workspace.update({
+      where: { id: workspaceId },
+      data: {
+        ...(input.name !== undefined ? { name: input.name } : {}),
+        ...(input.description !== undefined
+          ? { description: input.description }
+          : {}),
+      },
+      select: {
+        id: true,
+        name: true,
+        description: true,
+        ownerId: true,
+        createdAt: true,
+        owner: {
+          select: SAFE_USER_SELECT,
+        },
+        _count: {
+          select: {
+            members: true,
+            boards: true,
+          },
+        },
+      },
+    });
+
+    const createdActivity = await tx.activityLog.create({
+      data: {
+        workspaceId,
+        userId: actorUserId,
+        action: "UPDATED_WORKSPACE",
+        entityTitle: updatedWorkspace.name,
+      },
+      select: {
+        id: true,
+        workspaceId: true,
+        userId: true,
+        action: true,
+        entityTitle: true,
+        createdAt: true,
+        user: {
+          select: {
+            id: true,
+            name: true,
+            email: true,
+            avatarUrl: true,
+          },
+        },
+      },
+    });
+
+    return {
+      workspace: {
+        ...updatedWorkspace,
+        memberCount: updatedWorkspace._count.members,
+        boardCount: updatedWorkspace._count.boards,
+      },
+      activity: createdActivity,
+    };
+  });
+
+  emitToWorkspace(workspaceId, SOCKET_EVENTS.WORKSPACE_UPDATED, {
+    workspaceId,
+    workspace,
+  });
+  emitToWorkspace(workspaceId, SOCKET_EVENTS.ACTIVITY_CREATED, activity);
+
+  return workspace;
+};
+
+export const removeWorkspaceMember = async (
+  workspaceId: string,
+  memberId: string,
+  actorUserId: string
+) => {
+  const targetMember = await prisma.workspaceMember.findUnique({
+    where: { id: memberId },
+    select: {
+      id: true,
+      userId: true,
+      workspaceId: true,
+      role: true,
+      user: {
+        select: {
+          id: true,
+          name: true,
+          email: true,
+        },
+      },
+      workspace: {
+        select: {
+          ownerId: true,
+        },
+      },
+    },
+  });
+
+  if (!targetMember || targetMember.workspaceId !== workspaceId) {
+    throw AppError.notFound("Workspace member not found");
+  }
+
+  if (targetMember.userId === targetMember.workspace.ownerId) {
+    throw AppError.badRequest(
+      "Cannot remove the workspace owner from the workspace"
+    );
+  }
+
+  if (targetMember.role === WorkspaceRole.ADMIN) {
+    const adminCount = await prisma.workspaceMember.count({
+      where: {
+        workspaceId,
+        role: WorkspaceRole.ADMIN,
+      },
+    });
+
+    if (adminCount <= 1) {
+      throw AppError.badRequest(
+        "Cannot remove the last remaining ADMIN from the workspace"
+      );
+    }
+  }
+
+  const activity = await prisma.$transaction(async (tx) => {
+    // Unassign any workspace tasks currently assigned to the removed member
+    await tx.task.updateMany({
+      where: {
+        assigneeId: targetMember.userId,
+        column: {
+          board: {
+            workspaceId,
+          },
+        },
+      },
+      data: {
+        assigneeId: null,
+      },
+    });
+
+    await tx.workspaceMember.delete({
+      where: { id: memberId },
+    });
+
+    return tx.activityLog.create({
+      data: {
+        workspaceId,
+        userId: actorUserId,
+        action: "REMOVED_MEMBER",
+        entityTitle: targetMember.user.name,
+      },
+      select: {
+        id: true,
+        workspaceId: true,
+        userId: true,
+        action: true,
+        entityTitle: true,
+        createdAt: true,
+        user: {
+          select: {
+            id: true,
+            name: true,
+            email: true,
+            avatarUrl: true,
+          },
+        },
+      },
+    });
+  });
+
+  emitToWorkspace(workspaceId, SOCKET_EVENTS.MEMBER_REMOVED, {
+    workspaceId,
+    memberId,
+    userId: targetMember.userId,
+  });
+  emitToWorkspace(workspaceId, SOCKET_EVENTS.ACTIVITY_CREATED, activity);
+
+  return {
+    removedMemberId: memberId,
+    removedUserId: targetMember.userId,
+  };
 };
 

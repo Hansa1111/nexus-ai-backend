@@ -82,7 +82,24 @@ export const updateTaskSchema = z
     message: "At least one field must be provided to update a task",
   });
 
+export const logTimeSchema = z.object({
+  hours: z
+    .number()
+    .positive("Logged hours must be greater than 0")
+    .max(240, "Cannot log more than 240 hours at once"),
+});
+
+export const createTaskCommentSchema = z.object({
+  content: z
+    .string()
+    .trim()
+    .min(1, "Comment cannot be empty")
+    .max(2000, "Comment must be at most 2000 characters"),
+});
+
 export type TaskIdParams = z.infer<typeof taskIdParamsSchema>;
 export type CreateTaskInput = z.infer<typeof createTaskSchema>;
 export type UpdateTaskInput = z.infer<typeof updateTaskSchema>;
+export type LogTimeInput = z.infer<typeof logTimeSchema>;
+export type CreateTaskCommentInput = z.infer<typeof createTaskCommentSchema>;
 

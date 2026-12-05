@@ -1,6 +1,10 @@
 import { Request, Response } from "express";
 import { AppError, asyncHandler } from "../../utils";
-import { BoardIdParams, CreateColumnInput } from "./board.schema";
+import {
+  BoardColumnParams,
+  BoardIdParams,
+  CreateColumnInput,
+} from "./board.schema";
 import * as boardService from "./board.service";
 
 export const getBoardById = asyncHandler(
@@ -33,6 +37,26 @@ export const createColumn = asyncHandler(
     res.status(201).json({
       success: true,
       data: { column },
+    });
+  }
+);
+
+export const deleteColumn = asyncHandler(
+  async (req: Request, res: Response) => {
+    if (!req.user) {
+      throw AppError.unauthorized();
+    }
+
+    const { boardId, columnId } = req.validated?.params as BoardColumnParams;
+    const result = await boardService.deleteColumn(
+      boardId,
+      columnId,
+      req.user.id
+    );
+
+    res.status(200).json({
+      success: true,
+      data: result,
     });
   }
 );

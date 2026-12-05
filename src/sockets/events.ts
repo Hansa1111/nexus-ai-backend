@@ -13,10 +13,13 @@ export const SOCKET_EVENTS = {
   TASK_UPDATED: "task:updated",
   TASK_MOVED: "task:moved",
   TASK_DELETED: "task:deleted",
+  TASK_COMMENTED: "task:commented",
   ACTIVITY_CREATED: "activity:created",
   AI_GENERATION_COMPLETED: "ai:generation_completed",
   PRESENCE_UPDATE: "presence:update",
+  WORKSPACE_UPDATED: "workspace:updated",
   MEMBER_ROLE_UPDATED: "member:role_updated",
+  MEMBER_REMOVED: "member:removed",
   SOCKET_ERROR: "socket:error",
 } as const;
 

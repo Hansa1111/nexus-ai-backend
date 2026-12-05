@@ -1,7 +1,11 @@
 import { Router } from "express";
 import { authenticate, validate } from "../../middlewares";
 import * as boardController from "./board.controller";
-import { boardIdParamsSchema, createColumnSchema } from "./board.schema";
+import {
+  boardColumnParamsSchema,
+  boardIdParamsSchema,
+  createColumnSchema,
+} from "./board.schema";
 
 const boardRouter = Router();
 
@@ -20,6 +24,12 @@ boardRouter.post(
     body: createColumnSchema,
   }),
   boardController.createColumn
+);
+
+boardRouter.delete(
+  "/:boardId/columns/:columnId",
+  validate({ params: boardColumnParamsSchema }),
+  boardController.deleteColumn
 );
 
 export { boardRouter };

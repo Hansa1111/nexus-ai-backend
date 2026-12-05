@@ -17,6 +17,12 @@ export const createColumnSchema = z.object({
     .optional(),
 });
 
+export const boardColumnParamsSchema = z.object({
+  boardId: z.string().uuid("Invalid board ID format"),
+  columnId: z.string().uuid("Invalid column ID format"),
+});
+
 export type BoardIdParams = z.infer<typeof boardIdParamsSchema>;
+export type BoardColumnParams = z.infer<typeof boardColumnParamsSchema>;
 export type CreateColumnInput = z.infer<typeof createColumnSchema>;
 

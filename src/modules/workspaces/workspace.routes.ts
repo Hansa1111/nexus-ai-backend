@@ -12,7 +12,9 @@ import {
   createWorkspaceSchema,
   updateMemberRoleParamsSchema,
   updateMemberRoleSchema,
+  updateWorkspaceSchema,
   workspaceIdParamsSchema,
+  workspaceMemberParamsSchema,
 } from "./workspace.schema";
 
 const workspaceRouter = Router();
@@ -34,6 +36,16 @@ workspaceRouter.get(
   workspaceController.getWorkspaceById
 );
 
+workspaceRouter.patch(
+  "/:workspaceId",
+  validate({
+    params: workspaceIdParamsSchema,
+    body: updateWorkspaceSchema,
+  }),
+  requireWorkspaceRole(WorkspaceRole.ADMIN),
+  workspaceController.updateWorkspace
+);
+
 workspaceRouter.post(
   "/:workspaceId/members",
   validate({
@@ -52,6 +64,13 @@ workspaceRouter.patch(
   }),
   requireWorkspaceRole(WorkspaceRole.ADMIN),
   workspaceController.updateMemberRole
+);
+
+workspaceRouter.delete(
+  "/:workspaceId/members/:memberId",
+  validate({ params: workspaceMemberParamsSchema }),
+  requireWorkspaceRole(WorkspaceRole.ADMIN),
+  workspaceController.removeMember
 );
 
 export { workspaceRouter };
