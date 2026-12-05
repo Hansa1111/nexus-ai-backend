@@ -10,6 +10,8 @@ import * as workspaceController from "./workspace.controller";
 import {
   addWorkspaceMemberSchema,
   createWorkspaceSchema,
+  updateMemberRoleParamsSchema,
+  updateMemberRoleSchema,
   workspaceIdParamsSchema,
 } from "./workspace.schema";
 
@@ -40,6 +42,16 @@ workspaceRouter.post(
   }),
   requireWorkspaceRole(WorkspaceRole.ADMIN, WorkspaceRole.MANAGER),
   workspaceController.addMember
+);
+
+workspaceRouter.patch(
+  "/:workspaceId/members/:memberId/role",
+  validate({
+    params: updateMemberRoleParamsSchema,
+    body: updateMemberRoleSchema,
+  }),
+  requireWorkspaceRole(WorkspaceRole.ADMIN),
+  workspaceController.updateMemberRole
 );
 
 export { workspaceRouter };

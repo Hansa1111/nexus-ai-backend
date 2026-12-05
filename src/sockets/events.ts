@@ -15,6 +15,8 @@ export const SOCKET_EVENTS = {
   TASK_DELETED: "task:deleted",
   ACTIVITY_CREATED: "activity:created",
   AI_GENERATION_COMPLETED: "ai:generation_completed",
+  PRESENCE_UPDATE: "presence:update",
+  MEMBER_ROLE_UPDATED: "member:role_updated",
   SOCKET_ERROR: "socket:error",
 } as const;
 

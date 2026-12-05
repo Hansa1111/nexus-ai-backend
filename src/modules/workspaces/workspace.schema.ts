@@ -27,7 +27,20 @@ export const addWorkspaceMemberSchema = z.object({
   role: z.nativeEnum(WorkspaceRole).default(WorkspaceRole.MEMBER),
 });
 
+export const updateMemberRoleParamsSchema = z.object({
+  workspaceId: z.string().uuid("Invalid workspace ID format"),
+  memberId: z.string().uuid("Invalid member ID format"),
+});
+
+export const updateMemberRoleSchema = z.object({
+  role: z.nativeEnum(WorkspaceRole),
+});
+
 export type WorkspaceIdParams = z.infer<typeof workspaceIdParamsSchema>;
 export type CreateWorkspaceInput = z.infer<typeof createWorkspaceSchema>;
 export type AddWorkspaceMemberInput = z.infer<typeof addWorkspaceMemberSchema>;
+export type UpdateMemberRoleParams = z.infer<
+  typeof updateMemberRoleParamsSchema
+>;
+export type UpdateMemberRoleInput = z.infer<typeof updateMemberRoleSchema>;
 

@@ -3,6 +3,8 @@ import { AppError, asyncHandler } from "../../utils";
 import {
   AddWorkspaceMemberInput,
   CreateWorkspaceInput,
+  UpdateMemberRoleInput,
+  UpdateMemberRoleParams,
   WorkspaceIdParams,
 } from "./workspace.schema";
 import * as workspaceService from "./workspace.service";
@@ -80,4 +82,28 @@ export const addMember = asyncHandler(async (req: Request, res: Response) => {
     data: { member },
   });
 });
+
+export const updateMemberRole = asyncHandler(
+  async (req: Request, res: Response) => {
+    if (!req.user) {
+      throw AppError.unauthorized();
+    }
+
+    const { workspaceId, memberId } = req.validated
+      ?.params as UpdateMemberRoleParams;
+    const input = req.body as UpdateMemberRoleInput;
+
+    const member = await workspaceService.updateWorkspaceMemberRole(
+      workspaceId,
+      memberId,
+      req.user.id,
+      input
+    );
+
+    res.status(200).json({
+      success: true,
+      data: { member },
+    });
+  }
+);
 
