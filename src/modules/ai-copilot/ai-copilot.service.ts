@@ -200,13 +200,23 @@ export const parseMeetingNotes = async (input: ParseNotesInput) => {
     "</meeting_notes>",
   ].join("\n");
 
-  const aiResult = await generateStructuredJson({
-    systemInstruction,
-    prompt,
-    responseSchema: PARSE_NOTES_RESPONSE_SCHEMA,
-    schema: geminiParsedTasksResponseSchema,
-    temperature: 0.2,
-  });
+  let aiResult;
+  try {
+    aiResult = await generateStructuredJson({
+      operation: "parse-notes",
+      systemInstruction,
+      prompt,
+      responseSchema: PARSE_NOTES_RESPONSE_SCHEMA,
+      schema: geminiParsedTasksResponseSchema,
+      temperature: 0.2,
+    });
+  } catch (error) {
+    console.error(
+      `[AI Co-Pilot] parseMeetingNotes failed (workspaceId=${input.workspaceId}, boardId=${input.boardId}):`,
+      error
+    );
+    throw error;
+  }
 
   // Sanitize assignees and dependency indices against workspace state
   const rawDeps = aiResult.tasks.map((task, index) => {
@@ -626,13 +636,23 @@ export const getBurnoutRadar = async (workspaceId: string) => {
     2
   );
 
-  const aiReport = await generateStructuredJson({
-    systemInstruction,
-    prompt,
-    responseSchema: BURNOUT_RADAR_RESPONSE_SCHEMA,
-    schema: geminiBurnoutRadarResponseSchema,
-    temperature: 0.2,
-  });
+  let aiReport;
+  try {
+    aiReport = await generateStructuredJson({
+      operation: "burnout-radar",
+      systemInstruction,
+      prompt,
+      responseSchema: BURNOUT_RADAR_RESPONSE_SCHEMA,
+      schema: geminiBurnoutRadarResponseSchema,
+      temperature: 0.2,
+    });
+  } catch (error) {
+    console.error(
+      `[AI Co-Pilot] getBurnoutRadar failed (workspaceId=${workspaceId}):`,
+      error
+    );
+    throw error;
+  }
 
   // Ground AI output strictly against real workspace records so 1-click actions never fail
   const overloadedMembers = aiReport.overloadedMembers

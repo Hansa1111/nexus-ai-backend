@@ -24,7 +24,7 @@ const envSchema = z.object({
     .string()
     .url("CLIENT_URL must be a valid URL (e.g., http://localhost:5173)"),
   GEMINI_API_KEY: z.string().trim().optional().default(""),
-  GEMINI_MODEL: z.string().trim().min(1).default("gemini-2.5-flash"),
+  GEMINI_MODEL: z.string().trim().min(1).default("gemini-3.8-flash"),
 });
 
 const parsedEnv = envSchema.safeParse(process.env);

@@ -5,4 +5,6 @@ export {
   getGeminiClient,
   generateStructuredJson,
   GEMINI_MODEL,
+  GEMINI_FALLBACK_MODEL,
+  GEMINI_FALLBACK_MODELS,
 } from "./gemini";

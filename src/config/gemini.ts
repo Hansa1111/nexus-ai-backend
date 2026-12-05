@@ -3,7 +3,12 @@ import { z } from "zod";
 import { AppError } from "../utils";
 import { env } from "./env";
 
-export const GEMINI_MODEL = env.GEMINI_MODEL || "gemini-2.5-flash";
+export const GEMINI_MODEL = env.GEMINI_MODEL || "gemini-3.8-flash";
+export const GEMINI_FALLBACK_MODEL = "gemini-2.5-flash";
+export const GEMINI_FALLBACK_MODELS = [
+  "gemini-2.5-flash",
+  "gemini-3.8-pro",
+] as const;
 
 const PLACEHOLDER_KEYS = new Set([
   "",
@@ -40,6 +45,7 @@ export const getGeminiClient = (): GoogleGenAI => {
 };
 
 export interface GenerateStructuredJsonOptions<T> {
+  operation?: string;
   systemInstruction: string;
   prompt: string;
   responseSchema: Schema;
@@ -47,6 +53,103 @@ export interface GenerateStructuredJsonOptions<T> {
   temperature?: number;
   timeoutMs?: number;
 }
+
+interface ExtractedGeminiError {
+  status?: number;
+  apiStatus?: string;
+  message: string;
+}
+
+const scrubSecrets = (text: string): string => {
+  if (!env.GEMINI_API_KEY) return text;
+  return text.split(env.GEMINI_API_KEY).join("[REDACTED_API_KEY]");
+};
+
+const extractGeminiError = (error: unknown): ExtractedGeminiError => {
+  let status: number | undefined;
+  let apiStatus: string | undefined;
+  let message = "Unknown Gemini API error";
+
+  if (typeof error === "object" && error !== null) {
+    const errObj = error as Record<string, unknown>;
+    if (typeof errObj.status === "number") {
+      status = errObj.status;
+    } else if (typeof errObj.statusCode === "number") {
+      status = errObj.statusCode;
+    }
+    if (typeof errObj.code === "string") {
+      apiStatus = errObj.code;
+    }
+  }
+
+  if (error instanceof Error && error.message) {
+    message = error.message;
+
+    // @google/genai ApiError frequently embeds a JSON payload in error.message
+    const jsonStart = error.message.indexOf("{");
+    if (jsonStart !== -1) {
+      try {
+        const parsed = JSON.parse(error.message.slice(jsonStart)) as {
+          error?: { code?: number; message?: string; status?: string };
+        };
+        if (parsed?.error) {
+          if (typeof parsed.error.code === "number" && !status) {
+            status = parsed.error.code;
+          }
+          if (typeof parsed.error.status === "string") {
+            apiStatus = parsed.error.status;
+          }
+          if (typeof parsed.error.message === "string") {
+            message = parsed.error.message;
+          }
+        }
+      } catch {
+        // Keep raw error.message if not valid JSON
+      }
+    }
+  } else if (typeof error === "string") {
+    message = error;
+  }
+
+  return {
+    status,
+    apiStatus,
+    message: scrubSecrets(message),
+  };
+};
+
+const shouldFallbackToSecondaryModel = (
+  info: ExtractedGeminiError
+): boolean => {
+  const lower = info.message.toLowerCase();
+
+  // Never fallback on invalid API key / authentication failures
+  if (
+    info.status === 401 ||
+    info.status === 403 ||
+    lower.includes("api key not valid") ||
+    lower.includes("api_key_invalid") ||
+    lower.includes("permission_denied") ||
+    lower.includes("unauthenticated")
+  ) {
+    return false;
+  }
+
+  // Fallback when primary model is unavailable, unsupported, overloaded, or rate-limited
+  return (
+    info.status === 404 ||
+    info.status === 429 ||
+    info.status === 500 ||
+    info.status === 502 ||
+    info.status === 503 ||
+    info.status === 504 ||
+    lower.includes("not found") ||
+    lower.includes("not supported") ||
+    lower.includes("unavailable") ||
+    lower.includes("overloaded") ||
+    lower.includes("model")
+  );
+};
 
 const stripMarkdownFences = (raw: string): string => {
   const trimmed = raw.trim();
@@ -60,6 +163,7 @@ const stripMarkdownFences = (raw: string): string => {
 };
 
 export const generateStructuredJson = async <T>({
+  operation = "generateStructuredJson",
   systemInstruction,
   prompt,
   responseSchema,
@@ -68,72 +172,148 @@ export const generateStructuredJson = async <T>({
   timeoutMs = 30_000,
 }: GenerateStructuredJsonOptions<T>): Promise<T> => {
   const client = getGeminiClient();
+  const isDev = env.NODE_ENV !== "production";
 
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+  const candidateModels = Array.from(
+    new Set([GEMINI_MODEL, ...GEMINI_FALLBACK_MODELS])
+  );
 
   let rawText: string | undefined;
-  try {
-    const response = await client.models.generateContent({
-      model: GEMINI_MODEL,
-      contents: prompt,
-      config: {
-        systemInstruction,
-        responseMimeType: "application/json",
-        responseSchema,
-        temperature,
-        abortSignal: controller.signal,
-      },
-    });
+  let usedModel = candidateModels[0];
+  let lastError: unknown;
+  let lastErrorInfo: ExtractedGeminiError | null = null;
+  let timedOut = false;
 
-    rawText = response.text;
-  } catch (error) {
-    if (error instanceof AppError) {
-      throw error;
+  for (let i = 0; i < candidateModels.length; i += 1) {
+    const model = candidateModels[i];
+    const hasFallback = i < candidateModels.length - 1;
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+
+    try {
+      const response = await client.models.generateContent({
+        model,
+        contents: prompt,
+        config: {
+          systemInstruction,
+          responseMimeType: "application/json",
+          responseSchema,
+          temperature,
+          abortSignal: controller.signal,
+        },
+      });
+
+      rawText = response.text;
+      usedModel = model;
+      lastError = undefined;
+      lastErrorInfo = null;
+      timedOut = false;
+      break;
+    } catch (error) {
+      if (error instanceof AppError) {
+        throw error;
+      }
+
+      const info = extractGeminiError(error);
+      lastError = error;
+      lastErrorInfo = info;
+      timedOut = controller.signal.aborted;
+
+      console.error(
+        `[Gemini] API error during "${operation}" with model "${model}":`,
+        {
+          status: info.status,
+          apiStatus: info.apiStatus,
+          message: info.message,
+          timedOut,
+        }
+      );
+      console.error(`[Gemini] Raw error object (${model}):`, error);
+
+      if (hasFallback && !timedOut && shouldFallbackToSecondaryModel(info)) {
+        const nextModel = candidateModels[i + 1];
+        console.warn(
+          `[Gemini] Falling back from "${model}" to "${nextModel}" for "${operation}"...`
+        );
+        continue;
+      }
+
+      break;
+    } finally {
+      clearTimeout(timeoutId);
     }
+  }
 
-    if (controller.signal.aborted) {
+  if (lastError !== undefined) {
+    const info = lastErrorInfo ?? extractGeminiError(lastError);
+    const devDetails = isDev
+      ? {
+          operation,
+          attemptedModels: candidateModels,
+          status: info.status,
+          apiStatus: info.apiStatus,
+          underlyingError: info.message,
+        }
+      : undefined;
+
+    if (timedOut) {
       throw new AppError(
-        "Gemini AI request timed out. Please try again.",
+        isDev
+          ? `Gemini AI request timed out (${usedModel}): ${info.message}`
+          : "Gemini AI request timed out. Please try again.",
         504,
-        "AI_TIMEOUT"
+        "AI_TIMEOUT",
+        devDetails
       );
     }
 
-    const status =
-      typeof error === "object" && error !== null && "status" in error
-        ? Number((error as { status?: unknown }).status)
-        : undefined;
+    const lower = info.message.toLowerCase();
+    const isAuthFailure =
+      info.status === 401 ||
+      info.status === 403 ||
+      lower.includes("api key not valid") ||
+      lower.includes("api_key_invalid");
 
-    if (status === 401 || status === 403) {
+    if (isAuthFailure) {
       throw new AppError(
-        "Gemini AI authentication failed. Please verify your GEMINI_API_KEY.",
+        isDev
+          ? `Gemini AI authentication failed: ${info.message}`
+          : "Gemini AI authentication failed. Please verify your GEMINI_API_KEY.",
         503,
-        "AI_AUTH_ERROR"
+        "AI_AUTH_ERROR",
+        devDetails
       );
     }
 
-    if (status === 429) {
+    if (info.status === 429) {
       throw new AppError(
-        "Gemini AI quota exceeded. Please wait a moment and try again.",
+        isDev
+          ? `Gemini AI quota exceeded: ${info.message}`
+          : "Gemini AI quota exceeded. Please wait a moment and try again.",
         429,
-        "AI_QUOTA_EXCEEDED"
+        "AI_QUOTA_EXCEEDED",
+        devDetails
       );
     }
 
-    console.error("[Gemini] Upstream API error:", error);
     throw new AppError(
-      "AI service is temporarily unavailable. Please try again later.",
+      isDev
+        ? `Gemini AI error (${usedModel}): ${info.message}`
+        : "AI service is temporarily unavailable. Please try again later.",
       502,
-      "AI_UPSTREAM_ERROR"
+      "AI_UPSTREAM_ERROR",
+      devDetails
     );
-  } finally {
-    clearTimeout(timeoutId);
   }
 
   if (!rawText || rawText.trim().length === 0) {
+    console.error(
+      `[Gemini] Empty response during "${operation}" with model "${usedModel}"`
+    );
     throw new AppError(
-      "Gemini AI returned an empty response. Please try again.",
+      isDev
+        ? `Gemini AI (${usedModel}) returned an empty response for "${operation}".`
+        : "Gemini AI returned an empty response. Please try again.",
       502,
       "AI_EMPTY_RESPONSE"
     );
@@ -142,9 +322,17 @@ export const generateStructuredJson = async <T>({
   let parsedJson: unknown;
   try {
     parsedJson = JSON.parse(stripMarkdownFences(rawText));
-  } catch {
+  } catch (parseError) {
+    console.error(
+      `[Gemini] Malformed JSON during "${operation}" (${usedModel}):`,
+      { parseError, rawPreview: rawText.slice(0, 500) }
+    );
     throw new AppError(
-      "Gemini AI returned malformed JSON output. Please retry.",
+      isDev
+        ? `Gemini AI (${usedModel}) returned malformed JSON: ${
+            parseError instanceof Error ? parseError.message : "Parse error"
+          }`
+        : "Gemini AI returned malformed JSON output. Please retry.",
       502,
       "AI_INVALID_JSON"
     );
@@ -152,14 +340,21 @@ export const generateStructuredJson = async <T>({
 
   const validated = schema.safeParse(parsedJson);
   if (!validated.success) {
+    const issues = validated.error.issues.map((issue) => ({
+      path: issue.path.join("."),
+      message: issue.message,
+    }));
+    console.error(
+      `[Gemini] Schema mismatch during "${operation}" (${usedModel}):`,
+      issues
+    );
     throw new AppError(
-      "Gemini AI output did not match the expected structure.",
+      isDev
+        ? `Gemini AI (${usedModel}) output failed schema validation for "${operation}".`
+        : "Gemini AI output did not match the expected structure.",
       502,
       "AI_SCHEMA_MISMATCH",
-      validated.error.issues.map((issue) => ({
-        path: issue.path.join("."),
-        message: issue.message,
-      }))
+      issues
     );
   }
 
