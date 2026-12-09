@@ -51,6 +51,11 @@ export const workspaceMemberParamsSchema = z.object({
   memberId: z.string().uuid("Invalid member ID format"),
 });
 
+export const workspaceActivityParamsSchema = z.object({
+  workspaceId: z.string().uuid("Invalid workspace ID format"),
+  activityId: z.string().uuid("Invalid activity ID format"),
+});
+
 export const updateMemberRoleParamsSchema = workspaceMemberParamsSchema;
 
 export const updateMemberRoleSchema = z.object({
@@ -62,6 +67,9 @@ export type CreateWorkspaceInput = z.infer<typeof createWorkspaceSchema>;
 export type UpdateWorkspaceInput = z.infer<typeof updateWorkspaceSchema>;
 export type AddWorkspaceMemberInput = z.infer<typeof addWorkspaceMemberSchema>;
 export type WorkspaceMemberParams = z.infer<typeof workspaceMemberParamsSchema>;
+export type WorkspaceActivityParams = z.infer<
+  typeof workspaceActivityParamsSchema
+>;
 export type UpdateMemberRoleParams = z.infer<
   typeof updateMemberRoleParamsSchema
 >;

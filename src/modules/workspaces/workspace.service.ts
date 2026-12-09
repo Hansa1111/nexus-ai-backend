@@ -623,3 +623,153 @@ export const removeWorkspaceMember = async (
   };
 };
 
+export const deleteWorkspaceActivity = async (
+  workspaceId: string,
+  activityId: string
+) => {
+  const existing = await prisma.activityLog.findFirst({
+    where: {
+      id: activityId,
+      workspaceId,
+    },
+    select: { id: true },
+  });
+
+  if (!existing) {
+    throw AppError.notFound("Activity log entry not found in this workspace");
+  }
+
+  await prisma.activityLog.delete({
+    where: { id: activityId },
+  });
+
+  emitToWorkspace(workspaceId, SOCKET_EVENTS.ACTIVITY_DELETED, {
+    workspaceId,
+    activityId,
+  });
+
+  return {
+    workspaceId,
+    deletedActivityId: activityId,
+  };
+};
+
+export const clearWorkspaceActivities = async (workspaceId: string) => {
+  const result = await prisma.activityLog.deleteMany({
+    where: { workspaceId },
+  });
+
+  emitToWorkspace(workspaceId, SOCKET_EVENTS.ACTIVITIES_CLEARED, {
+    workspaceId,
+    deletedCount: result.count,
+  });
+
+  return {
+    workspaceId,
+    deletedCount: result.count,
+  };
+};
+
+export const deleteWorkspace = async (
+  workspaceId: string,
+  actorUserId: string
+) => {
+  const existing = await prisma.workspace.findUnique({
+    where: { id: workspaceId },
+    select: {
+      id: true,
+      name: true,
+      ownerId: true,
+      members: {
+        where: { userId: actorUserId },
+        select: { role: true },
+        take: 1,
+      },
+    },
+  });
+
+  if (!existing) {
+    throw AppError.notFound("Workspace not found");
+  }
+
+  const isOwner = existing.ownerId === actorUserId;
+  const isAdmin = existing.members[0]?.role === WorkspaceRole.ADMIN;
+  if (!isOwner && !isAdmin) {
+    throw AppError.forbidden(
+      "Only a workspace ADMIN or Owner can delete this workspace"
+    );
+  }
+
+  await prisma.$transaction(async (tx) => {
+    // Clear self-referencing task dependency links first to guarantee FK-safe cleanup
+    await tx.task.updateMany({
+      where: {
+        column: {
+          board: {
+            workspaceId,
+          },
+        },
+      },
+      data: {
+        blockedByTaskId: null,
+      },
+    });
+
+    await tx.taskComment.deleteMany({
+      where: {
+        task: {
+          column: {
+            board: {
+              workspaceId,
+            },
+          },
+        },
+      },
+    });
+
+    await tx.task.deleteMany({
+      where: {
+        column: {
+          board: {
+            workspaceId,
+          },
+        },
+      },
+    });
+
+    await tx.column.deleteMany({
+      where: {
+        board: {
+          workspaceId,
+        },
+      },
+    });
+
+    await tx.board.deleteMany({
+      where: { workspaceId },
+    });
+
+    await tx.activityLog.deleteMany({
+      where: { workspaceId },
+    });
+
+    await tx.workspaceMember.deleteMany({
+      where: { workspaceId },
+    });
+
+    await tx.workspace.delete({
+      where: { id: workspaceId },
+    });
+  });
+
+  emitToWorkspace(workspaceId, SOCKET_EVENTS.WORKSPACE_DELETED, {
+    workspaceId,
+    workspaceName: existing.name,
+  });
+
+  return {
+    deletedWorkspaceId: workspaceId,
+    workspaceName: existing.name,
+  };
+};
+

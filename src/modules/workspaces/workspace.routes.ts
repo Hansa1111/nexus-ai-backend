@@ -13,6 +13,7 @@ import {
   updateMemberRoleParamsSchema,
   updateMemberRoleSchema,
   updateWorkspaceSchema,
+  workspaceActivityParamsSchema,
   workspaceIdParamsSchema,
   workspaceMemberParamsSchema,
 } from "./workspace.schema";
@@ -46,6 +47,13 @@ workspaceRouter.patch(
   workspaceController.updateWorkspace
 );
 
+workspaceRouter.delete(
+  "/:workspaceId",
+  validate({ params: workspaceIdParamsSchema }),
+  requireWorkspaceRole(WorkspaceRole.ADMIN),
+  workspaceController.deleteWorkspace
+);
+
 workspaceRouter.post(
   "/:workspaceId/members",
   validate({
@@ -71,6 +79,20 @@ workspaceRouter.delete(
   validate({ params: workspaceMemberParamsSchema }),
   requireWorkspaceRole(WorkspaceRole.ADMIN),
   workspaceController.removeMember
+);
+
+workspaceRouter.delete(
+  "/:workspaceId/activities/:activityId",
+  validate({ params: workspaceActivityParamsSchema }),
+  requireWorkspaceRole(WorkspaceRole.ADMIN, WorkspaceRole.MANAGER),
+  workspaceController.deleteActivity
+);
+
+workspaceRouter.delete(
+  "/:workspaceId/activities",
+  validate({ params: workspaceIdParamsSchema }),
+  requireWorkspaceRole(WorkspaceRole.ADMIN, WorkspaceRole.MANAGER),
+  workspaceController.clearActivities
 );
 
 export { workspaceRouter };

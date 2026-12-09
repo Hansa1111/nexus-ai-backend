@@ -25,16 +25,38 @@ interface WorkspaceAck {
 let ioInstance: Server | null = null;
 
 // Active presence state:
-// - workspaceOnlineUsers: Map<workspaceId, Set<userId>>
-// - workspaceUserSockets: Map<workspaceId, Map<userId, Set<socketId>>> (handles multi-tab safely)
-// - socketWorkspaces: Map<socketId, Set<workspaceId>> (O(1) disconnect cleanup)
-const workspaceOnlineUsers = new Map<string, Set<string>>();
-const workspaceUserSockets = new Map<string, Map<string, Set<string>>>();
+// - workspaceSockets: Map<workspaceId, Map<socketId, userId>> (authoritative socket.id -> userId map per workspace)
+// - socketWorkspaces: Map<socketId, Set<workspaceId>> (O(1) disconnect & room-switch cleanup)
+const workspaceSockets = new Map<string, Map<string, string>>();
 const socketWorkspaces = new Map<string, Set<string>>();
 
 const getOnlineUserIds = (workspaceId: string): string[] => {
-  const users = workspaceOnlineUsers.get(workspaceId);
-  return users ? Array.from(users) : [];
+  const socketMap = workspaceSockets.get(workspaceId);
+  if (!socketMap || socketMap.size === 0) return [];
+
+  const uniqueUserIds = new Set<string>();
+
+  for (const [socketId, userId] of socketMap.entries()) {
+    // Auto-prune any ghost socket that is no longer actively connected to Socket.io
+    const activeSocket = ioInstance?.sockets.sockets.get(socketId);
+    if (ioInstance && (!activeSocket || activeSocket.disconnected)) {
+      socketMap.delete(socketId);
+      const trackedRooms = socketWorkspaces.get(socketId);
+      trackedRooms?.delete(workspaceId);
+      if (trackedRooms && trackedRooms.size === 0) {
+        socketWorkspaces.delete(socketId);
+      }
+      continue;
+    }
+
+    uniqueUserIds.add(userId);
+  }
+
+  if (socketMap.size === 0) {
+    workspaceSockets.delete(workspaceId);
+  }
+
+  return Array.from(uniqueUserIds);
 };
 
 const addPresence = (
@@ -42,25 +64,12 @@ const addPresence = (
   userId: string,
   socketId: string
 ): string[] => {
-  let userSocketMap = workspaceUserSockets.get(workspaceId);
-  if (!userSocketMap) {
-    userSocketMap = new Map<string, Set<string>>();
-    workspaceUserSockets.set(workspaceId, userSocketMap);
+  let socketMap = workspaceSockets.get(workspaceId);
+  if (!socketMap) {
+    socketMap = new Map<string, string>();
+    workspaceSockets.set(workspaceId, socketMap);
   }
-
-  let socketsForUser = userSocketMap.get(userId);
-  if (!socketsForUser) {
-    socketsForUser = new Set<string>();
-    userSocketMap.set(userId, socketsForUser);
-  }
-  socketsForUser.add(socketId);
-
-  let onlineUsers = workspaceOnlineUsers.get(workspaceId);
-  if (!onlineUsers) {
-    onlineUsers = new Set<string>();
-    workspaceOnlineUsers.set(workspaceId, onlineUsers);
-  }
-  onlineUsers.add(userId);
+  socketMap.set(socketId, userId);
 
   let joinedWorkspaces = socketWorkspaces.get(socketId);
   if (!joinedWorkspaces) {
@@ -69,32 +78,18 @@ const addPresence = (
   }
   joinedWorkspaces.add(workspaceId);
 
-  return Array.from(onlineUsers);
+  return getOnlineUserIds(workspaceId);
 };
 
 const removePresence = (
   workspaceId: string,
-  userId: string,
   socketId: string
 ): string[] => {
-  const userSocketMap = workspaceUserSockets.get(workspaceId);
-  if (userSocketMap) {
-    const socketsForUser = userSocketMap.get(userId);
-    if (socketsForUser) {
-      socketsForUser.delete(socketId);
-      if (socketsForUser.size === 0) {
-        userSocketMap.delete(userId);
-        const onlineUsers = workspaceOnlineUsers.get(workspaceId);
-        if (onlineUsers) {
-          onlineUsers.delete(userId);
-          if (onlineUsers.size === 0) {
-            workspaceOnlineUsers.delete(workspaceId);
-          }
-        }
-      }
-    }
-    if (userSocketMap.size === 0) {
-      workspaceUserSockets.delete(workspaceId);
+  const socketMap = workspaceSockets.get(workspaceId);
+  if (socketMap) {
+    socketMap.delete(socketId);
+    if (socketMap.size === 0) {
+      workspaceSockets.delete(workspaceId);
     }
   }
 
@@ -194,87 +189,98 @@ export const initializeSocket = (httpServer: HttpServer): Server => {
       console.log(`[Socket] Connected: ${socket.id} (user: ${user.id})`);
     }
 
-    socket.on(
-      SOCKET_EVENTS.WORKSPACE_JOIN,
-      async (
-        payload: unknown,
-        ack?: (response: WorkspaceAck) => void
-      ) => {
-        try {
-          const workspaceId = extractWorkspaceIdPayload(payload);
-          if (!workspaceId) {
-            const error = "Invalid workspaceId";
-            ack?.({ success: false, error });
-            socket.emit(SOCKET_EVENTS.SOCKET_ERROR, { message: error });
-            return;
-          }
-
-          const membership = await prisma.workspaceMember.findUnique({
-            where: {
-              userId_workspaceId: {
-                userId: user.id,
-                workspaceId,
-              },
-            },
-            select: { id: true },
-          });
-
-          if (!membership) {
-            const error = "Forbidden: you are not a member of this workspace";
-            ack?.({ success: false, error });
-            socket.emit(SOCKET_EVENTS.SOCKET_ERROR, { message: error });
-            return;
-          }
-
-          const room = getWorkspaceRoom(workspaceId);
-          await socket.join(room);
-
-          const onlineUserIds = addPresence(workspaceId, user.id, socket.id);
-
-          ack?.({ success: true, workspaceId, onlineUserIds });
-          socket.emit(SOCKET_EVENTS.WORKSPACE_JOINED, {
-            workspaceId,
-            onlineUserIds,
-          });
-          broadcastPresence(workspaceId);
-        } catch (err) {
-          console.error("[Socket] Failed to join workspace room:", err);
-          const error = "Failed to join workspace room";
-          ack?.({ success: false, error });
-          socket.emit(SOCKET_EVENTS.SOCKET_ERROR, { message: error });
-        }
-      }
-    );
-
-    socket.on(
-      SOCKET_EVENTS.WORKSPACE_LEAVE,
-      async (
-        payload: unknown,
-        ack?: (response: WorkspaceAck) => void
-      ) => {
+    const handleJoinWorkspace = async (
+      payload: unknown,
+      ack?: (response: WorkspaceAck) => void
+    ) => {
+      try {
         const workspaceId = extractWorkspaceIdPayload(payload);
         if (!workspaceId) {
-          ack?.({ success: false, error: "Invalid workspaceId" });
+          const error = "Invalid workspaceId";
+          ack?.({ success: false, error });
+          socket.emit(SOCKET_EVENTS.SOCKET_ERROR, { message: error });
           return;
         }
 
-        const room = getWorkspaceRoom(workspaceId);
-        await socket.leave(room);
+        const membership = await prisma.workspaceMember.findUnique({
+          where: {
+            userId_workspaceId: {
+              userId: user.id,
+              workspaceId,
+            },
+          },
+          select: { id: true },
+        });
 
-        const onlineUserIds = removePresence(workspaceId, user.id, socket.id);
+        if (!membership) {
+          const error = "Forbidden: you are not a member of this workspace";
+          ack?.({ success: false, error });
+          socket.emit(SOCKET_EVENTS.SOCKET_ERROR, { message: error });
+          return;
+        }
+
+        // Clean up any previous workspace room this socket was viewing
+        const previousWorkspaces = socketWorkspaces.get(socket.id);
+        if (previousWorkspaces && previousWorkspaces.size > 0) {
+          for (const prevWsId of Array.from(previousWorkspaces)) {
+            if (prevWsId !== workspaceId) {
+              await socket.leave(getWorkspaceRoom(prevWsId));
+              removePresence(prevWsId, socket.id);
+              broadcastPresence(prevWsId);
+            }
+          }
+        }
+
+        const room = getWorkspaceRoom(workspaceId);
+        await socket.join(room);
+
+        const onlineUserIds = addPresence(workspaceId, user.id, socket.id);
 
         ack?.({ success: true, workspaceId, onlineUserIds });
-        socket.emit(SOCKET_EVENTS.WORKSPACE_LEFT, { workspaceId });
+        socket.emit(SOCKET_EVENTS.WORKSPACE_JOINED, {
+          workspaceId,
+          onlineUserIds,
+        });
         broadcastPresence(workspaceId);
+      } catch (err) {
+        console.error("[Socket] Failed to join workspace room:", err);
+        const error = "Failed to join workspace room";
+        ack?.({ success: false, error });
+        socket.emit(SOCKET_EVENTS.SOCKET_ERROR, { message: error });
       }
-    );
+    };
+
+    const handleLeaveWorkspace = async (
+      payload: unknown,
+      ack?: (response: WorkspaceAck) => void
+    ) => {
+      const workspaceId = extractWorkspaceIdPayload(payload);
+      if (!workspaceId) {
+        ack?.({ success: false, error: "Invalid workspaceId" });
+        return;
+      }
+
+      const room = getWorkspaceRoom(workspaceId);
+      await socket.leave(room);
+
+      const onlineUserIds = removePresence(workspaceId, socket.id);
+
+      ack?.({ success: true, workspaceId, onlineUserIds });
+      socket.emit(SOCKET_EVENTS.WORKSPACE_LEFT, { workspaceId });
+      broadcastPresence(workspaceId);
+    };
+
+    socket.on(SOCKET_EVENTS.WORKSPACE_JOIN, handleJoinWorkspace);
+    socket.on("join_workspace", handleJoinWorkspace);
+    socket.on(SOCKET_EVENTS.WORKSPACE_LEAVE, handleLeaveWorkspace);
+    socket.on("leave_workspace", handleLeaveWorkspace);
 
     socket.on("disconnect", (reason) => {
       const joined = socketWorkspaces.get(socket.id);
       if (joined && joined.size > 0) {
         const affectedWorkspaceIds = Array.from(joined);
         for (const workspaceId of affectedWorkspaceIds) {
-          removePresence(workspaceId, user.id, socket.id);
+          removePresence(workspaceId, socket.id);
           broadcastPresence(workspaceId);
         }
       }
@@ -310,8 +316,7 @@ export const emitToWorkspace = <T>(
 };
 
 export const closeSocket = async (): Promise<void> => {
-  workspaceOnlineUsers.clear();
-  workspaceUserSockets.clear();
+  workspaceSockets.clear();
   socketWorkspaces.clear();
 
   if (!ioInstance) {

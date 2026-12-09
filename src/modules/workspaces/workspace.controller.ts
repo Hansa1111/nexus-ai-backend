@@ -6,6 +6,7 @@ import {
   UpdateMemberRoleInput,
   UpdateMemberRoleParams,
   UpdateWorkspaceInput,
+  WorkspaceActivityParams,
   WorkspaceIdParams,
   WorkspaceMemberParams,
 } from "./workspace.schema";
@@ -143,6 +144,64 @@ export const removeMember = asyncHandler(
     const result = await workspaceService.removeWorkspaceMember(
       workspaceId,
       memberId,
+      req.user.id
+    );
+
+    res.status(200).json({
+      success: true,
+      data: result,
+    });
+  }
+);
+
+export const deleteActivity = asyncHandler(
+  async (req: Request, res: Response) => {
+    if (!req.user) {
+      throw AppError.unauthorized();
+    }
+
+    const { workspaceId, activityId } = req.validated
+      ?.params as WorkspaceActivityParams;
+
+    const result = await workspaceService.deleteWorkspaceActivity(
+      workspaceId,
+      activityId
+    );
+
+    res.status(200).json({
+      success: true,
+      data: result,
+    });
+  }
+);
+
+export const clearActivities = asyncHandler(
+  async (req: Request, res: Response) => {
+    if (!req.user) {
+      throw AppError.unauthorized();
+    }
+
+    const { workspaceId } = req.validated?.params as WorkspaceIdParams;
+
+    const result = await workspaceService.clearWorkspaceActivities(workspaceId);
+
+    res.status(200).json({
+      success: true,
+      data: result,
+    });
+  }
+);
+
+export const deleteWorkspace = asyncHandler(
+  async (req: Request, res: Response) => {
+    if (!req.user) {
+      throw AppError.unauthorized();
+    }
+
+    const { workspaceId } = req.validated?.params as WorkspaceIdParams;
+
+    const result = await workspaceService.deleteWorkspace(
+      workspaceId,
       req.user.id
     );
 
