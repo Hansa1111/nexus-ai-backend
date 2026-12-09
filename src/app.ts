@@ -2,6 +2,7 @@ import cors from "cors";
 import express, { Application, Request, Response } from "express";
 import helmet from "helmet";
 import morgan from "morgan";
+import { corsOriginHandler } from "./config/cors";
 import { env } from "./config/env";
 import {
   apiRateLimiter,
@@ -10,23 +11,8 @@ import {
 } from "./middlewares";
 import { apiRouter } from "./modules";
 
-const getAllowedOrigins = (): string[] => {
-  const configured = env.CLIENT_URL.split(",")
-    .map((origin) => origin.trim().replace(/\/+$/, ""))
-    .filter(Boolean);
-
-  return Array.from(
-    new Set([
-      "http://localhost:3000",
-      "http://127.0.0.1:3000",
-      ...configured,
-    ])
-  );
-};
-
 export const createApp = (): Application => {
   const app = express();
-  const allowedOrigins = getAllowedOrigins();
 
   // Trust first reverse-proxy hop for accurate IP rate limiting
   app.set("trust proxy", 1);
@@ -35,14 +21,7 @@ export const createApp = (): Application => {
   app.use(helmet());
   app.use(
     cors({
-      origin: (origin, callback) => {
-        // Allow non-browser clients (curl/health probes) and allowlisted origins
-        if (!origin || allowedOrigins.includes(origin.replace(/\/+$/, ""))) {
-          callback(null, true);
-          return;
-        }
-        callback(new Error(`CORS blocked for origin: ${origin}`));
-      },
+      origin: corsOriginHandler,
       credentials: true,
       methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
       allowedHeaders: ["Content-Type", "Authorization"],

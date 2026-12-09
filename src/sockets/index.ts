@@ -1,5 +1,6 @@
 import { Server as HttpServer } from "http";
 import { Server, Socket } from "socket.io";
+import { corsOriginHandler } from "../config/cors";
 import { env } from "../config/env";
 import { prisma } from "../config/prisma";
 import { AuthenticatedUser } from "../types/express";
@@ -151,19 +152,9 @@ const extractSocketToken = (socket: Socket): string | undefined => {
 };
 
 export const initializeSocket = (httpServer: HttpServer): Server => {
-  const allowedOrigins = Array.from(
-    new Set([
-      "http://localhost:3000",
-      "http://127.0.0.1:3000",
-      ...env.CLIENT_URL.split(",")
-        .map((origin) => origin.trim().replace(/\/+$/, ""))
-        .filter(Boolean),
-    ])
-  );
-
   const io = new Server(httpServer, {
     cors: {
-      origin: allowedOrigins,
+      origin: corsOriginHandler,
       credentials: true,
       methods: ["GET", "POST"],
     },

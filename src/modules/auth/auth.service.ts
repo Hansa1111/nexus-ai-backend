@@ -59,13 +59,19 @@ export const registerUser = async (
   return { token, user };
 };
 
+export const LOGIN_USER_SELECT = {
+  id: true,
+  name: true,
+  email: true,
+  passwordHash: true,
+  avatarUrl: true,
+  createdAt: true,
+} as const;
+
 export const loginUser = async (input: LoginInput): Promise<AuthResponse> => {
   const userRecord = await prisma.user.findUnique({
     where: { email: input.email },
-    select: {
-      ...SAFE_USER_SELECT,
-      passwordHash: true,
-    },
+    select: LOGIN_USER_SELECT,
   });
 
   if (!userRecord) {
